@@ -3467,6 +3467,11 @@
                     <label for="courierUnitPrice">제품단가 (1만원 단위, 예: 1 = 1만원)</label>
                     <input type="number" id="courierUnitPrice" min="1" step="1">
                 </div>
+                <div class="form-group" id="courierOnlyShownGroup">
+                    <label style="display:flex; align-items:center; gap:6px; font-weight:400;">
+                        <input type="checkbox" id="courierOnlyShown" style="width:auto;"> 지금 표에 보이는 학생만 (검색·학년·필터 적용)
+                    </label>
+                </div>
                 <div class="form-group" id="courierSkipDoneGroup">
                     <label style="display:flex; align-items:center; gap:6px; font-weight:400;">
                         <input type="checkbox" id="courierSkipDone" style="width:auto;"> 발송 완료 체크된 학생은 빼기
@@ -9108,12 +9113,32 @@
 
         function getCourierRows(skipDone) {
             if (courierExportAll) {
-                return getSortedStudents().filter(s => s.deliveryType === '택배').map(student => ({ student, items: [] }));
+                let list = getSortedStudents().filter(s => s.deliveryType === '택배');
+                if (document.getElementById('courierOnlyShown').checked) {
+                    const shown = getMainShownStudentIds();
+                    list = list.filter(s => shown.has(s.id));
+                }
+                return list.map(student => ({ student, items: [] }));
             }
             const date = selectedShipDate;
             const assignments = buildShipAssignments().filter(a => !a.excluded && a.type === '택배'
                 && (date === SHIP_NO_DATE ? !a.date : a.date === date));
             return groupShipRows(assignments).filter(row => !(skipDone && row.items.every(a => a.status.done)));
+        }
+
+        // 메인 '전체 학생' 표에 지금 보이는 학생 (검색어·학년·필터 칩 적용) — renderMain과 같은 기준
+        function getMainShownStudentIds() {
+            const assignments = buildShipAssignments();
+            return new Set(getSortedStudents()
+                .map(s => ({ student: s, type: s.deliveryType || '', items: assignments.filter(a => a.student === s) }))
+                .filter(r => mainStudentMatches(r.student) && mainRowPasses(r, mainFilter))
+                .map(r => r.student.id));
+        }
+
+        function isMainFiltered() {
+            return !!(document.getElementById('mainSearch').value || '').trim()
+                || document.getElementById('mainGradeFilter').value !== 'all'
+                || mainFilter !== 'all';
         }
 
         function loadCourierSettings() {
@@ -9125,8 +9150,9 @@
         function updateCourierExportInfo() {
             const rows = getCourierRows(document.getElementById('courierSkipDone').checked);
             const missing = rows.filter(r => !hasShipAddress(r.student, r.items) || !getCourierReceiver(r.student, r.items).phone);
+            const onlyShown = courierExportAll && document.getElementById('courierOnlyShown').checked;
             document.getElementById('courierExportInfo').textContent = courierExportAll
-                ? `수령 방식이 택배인 학생 전체 ${rows.length}명을 로지아이 택배 업로드 양식(Sample)으로 만듭니다. (기본 배송지 사용)`
+                ? `${onlyShown ? '지금 표에 보이는 학생 중 수령 방식이 택배인' : '수령 방식이 택배인 학생 전체'} ${rows.length}명을 로지아이 택배 업로드 양식(Sample)으로 만듭니다. (기본 배송지 사용)`
                 : `${formatShipDate(selectedShipDate)} 택배 명단 ${rows.length}명 (이번 회차 변경 반영)을 택배 접수 양식(Sample)으로 만듭니다.`;
             document.getElementById('courierExportWarn').textContent = missing.length > 0
                 ? `⚠ 배송지(우편번호·주소·상세주소) 또는 전화번호가 없는 ${missing.length}명은 엑셀에서 빠집니다: ${missing.map(r => r.student.name).join(', ')}`
@@ -9136,6 +9162,10 @@
         function openCourierExportModal(all = false) {
             courierExportAll = all === true;
             document.getElementById('courierSkipDoneGroup').style.display = courierExportAll ? 'none' : '';
+            document.getElementById('courierOnlyShownGroup').style.display = courierExportAll ? '' : 'none';
+            const onlyShown = document.getElementById('courierOnlyShown');
+            onlyShown.checked = courierExportAll && isMainFiltered();
+            onlyShown.onchange = updateCourierExportInfo;
             const st = loadCourierSettings();
             document.getElementById('courierBoxType').value = st.box;
             document.getElementById('courierItemName').value = st.item;
@@ -9208,7 +9238,8 @@
             if (courierExportAll) {
                 const now = new Date();
                 const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-                XLSX.writeFile(wb, `로지아이_택배업로드_전체_${ymd}_${rows.length}명.xlsx`, { bookSST: true });
+                const scope = document.getElementById('courierOnlyShown').checked ? '선택' : '전체';
+                XLSX.writeFile(wb, `로지아이_택배업로드_${scope}_${ymd}_${rows.length}명.xlsx`, { bookSST: true });
                 closeCourierExportModal();
                 return;
             }
